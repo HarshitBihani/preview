@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Private preview</title>
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:20px;background:#05181c;color:#f2fcfe;font:17px/1.5 system-ui,sans-serif}
+main{width:min(420px,100%)}h1{margin:0 0 8px;font-size:34px;line-height:1.1}p{margin:0 0 24px;color:#a9c6cc}
+label{display:block;margin-bottom:8px;font-weight:600}input{width:100%;height:54px;padding:0 20px;border:1.5px solid #3b7480;border-radius:999px;background:#030f12;color:inherit;font:inherit}
+button{width:100%;height:54px;margin-top:14px;border:0;border-radius:999px;background:#00e5ff;color:#03181d;font:600 17px system-ui,sans-serif;cursor:pointer}button:disabled{opacity:.6;cursor:default}
+:focus-visible{outline:3px solid #cdbcff;outline-offset:3px}#msg{min-height:26px;margin:14px 0 0;color:#ffc94d}
+</style>
+</head>
+<body>
+<main><h1>Private preview</h1><p>Enter the password you were sent.</p>
+<form id="f"><label for="p">Password</label><input id="p" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required autofocus><button id="b">Open preview</button><p id="msg" role="status"></p></form></main>
+<script>
+(() => {
+  const $ = i => document.getElementById(i), say = t => { $('msg').textContent = t; }, KEY = 'preview-key'; let data;
+  const get = () => data ??= fetch('preview.dat').then(r => { if (!r.ok) throw Error('net'); return r.arrayBuffer(); }).catch(e => { data = null; throw Error('net'); });
+  const show = plain => {
+    const n = new DataView(plain).getUint32(0, true), list = JSON.parse(new TextDecoder().decode(new Uint8Array(plain, 4, n))), base = 4 + n, at = new Map(list.map(x => [x[0], x])), made = new Map();
+    const text = ([, , , o, l]) => new TextDecoder().decode(new Uint8Array(plain, base + o, l)).replace(/@@F:([^@]+)@@/g, (_, p) => url(p));
+    const url = p => { if (!made.has(p)) { const x = at.get(p); made.set(p, URL.createObjectURL(new Blob([x[2] ? text(x) : new Uint8Array(plain, base + x[3], x[4])], { type: x[1] }))); } return made.get(p); };
+    const html = text(at.get('index.html')); document.open(); document.write(html); document.close();
+  };
+  const open = async (raw, pass) => {
+    const d = await get(), S = crypto.subtle, salt = new Uint8Array(d, 0, 16), iv = new Uint8Array(d, 16, 12);
+    raw ??= new Uint8Array(await S.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, await S.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveBits']), 256));
+    const plain = await S.decrypt({ name: 'AES-GCM', iv }, await S.importKey('raw', raw, 'AES-GCM', false, ['decrypt']), new Uint8Array(d, 28));
+    try { sessionStorage.setItem(KEY, btoa(String.fromCharCode(...raw))); } catch { /* asked again after a reload */ }
+    show(plain);
+  };
+  const run = async (raw, pass) => {
+    $('b').disabled = true; say('Opening…');
+    try { await open(raw, pass); } catch (e) { try { sessionStorage.removeItem(KEY); } catch { /* fine */ } $('b').disabled = false; say(e.message === 'net' ? 'The preview could not load. Check your connection and try again.' : raw ? '' : 'That password is not right. Check it and try again.'); $('p').select(); }
+  };
+  $('f').addEventListener('submit', e => { e.preventDefault(); run(null, $('p').value.trim().toLowerCase()); });
+  let kept; try { kept = sessionStorage.getItem(KEY); } catch { /* fine */ }
+  if (kept) run(Uint8Array.from(atob(kept), c => c.charCodeAt(0))); else get().catch(() => {});
+})();
+</script>
+</body>
+</html>
